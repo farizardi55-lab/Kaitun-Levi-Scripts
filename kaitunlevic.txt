@@ -11262,3 +11262,270 @@ do
         for p in pairs(objects) do clear(p) end
     end
 end
+-- ESP Panel (Player + Island) | Lightweight | Draggable | Auto-Theme | v2 (fix OFF bug)
+do
+    local Players = game:GetService("Players")
+    local TweenService = game:GetService("TweenService")
+    local UIS = game:GetService("UserInputService")
+    local LP = Players.LocalPlayer
+    local env = (getgenv and getgenv()) or _G
+
+    -- Bersihkan instance & sisa versi lama
+    if env.ESP and env.ESP.Destroy then pcall(env.ESP.Destroy) end
+    if env.RJR_ESP_Cleanup then pcall(env.RJR_ESP_Cleanup) end
+    env.ESPPlayer, env.ESPIsland = false, false -- matikan flag versi lama
+
+    local function sweepLegacy()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("Highlight") and d.Name == "RJR_ESP_HL" then
+                pcall(function() d:Destroy() end)
+            elseif d:IsA("BillboardGui") then
+                local legacy = d.Name == "RJR_ESP_BB"
+                if not legacy and d.AlwaysOnTop and d.MaxDistance == math.huge then
+                    local t = d:FindFirstChildOfClass("TextLabel")
+                    legacy = t ~= nil and t.TextStrokeTransparency == 0.3
+                        and (t.Font == Enum.Font.GothamBold or t.Font == Enum.Font.GothamBlack)
+                end
+                if legacy then pcall(function() d:Destroy() end) end
+            end
+        end
+    end
+    pcall(sweepLegacy)
+
+    local ESP = { Player = false, Island = false }
+    env.ESP = ESP
+
+    local ISLANDS = {
+        { label = "Mirage Island",      color = Color3.fromRGB(0, 220, 255),
+          names = { "MysticIsland", "Mirage Island", "MirageIsland" } },
+        { label = "Kitsune Island",     color = Color3.fromRGB(255, 140, 0),
+          names = { "KitsuneIsland", "Kitsune Island", "Kitsune Shrine" } },
+        { label = "Prehistoric Island", color = Color3.fromRGB(80, 255, 80),
+          names = { "PrehistoricIsland", "Prehistoric Island" } },
+    }
+
+    local okP, parent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
+    if not okP or not parent then parent = LP:WaitForChild("PlayerGui") end
+
+    -- Semua label ditaruh di folder khusus (mudah dibersihkan)
+    local holder = Instance.new("Folder")
+    holder.Name = "ESP_Labels"
+    holder.Parent = parent
+    local pFolder = Instance.new("Folder")
+    pFolder.Name = "Players"
+    pFolder.Parent = holder
+    local iFolder = Instance.new("Folder")
+    iFolder.Name = "Islands"
+    iFolder.Parent = holder
+
+    local conns, pObjs, iObjs, alive = {}, {}, {}, true
+
+    ---------------------------------------------------------------- ESP CORE
+    local function kill(t, k)
+        local o = t[k]
+        if o then pcall(function() o.gui:Destroy() end) t[k] = nil end
+    end
+
+    local function clearPlayers()
+        for p in pairs(pObjs) do kill(pObjs, p) end
+        pFolder:ClearAllChildren()
+    end
+
+    local function clearIslands()
+        for d in pairs(iObjs) do kill(iObjs, d) end
+        iFolder:ClearAllChildren()
+    end
+
+    local function makeLabel(folder, adornee, size, offset, color, font, textSize)
+        local gui = Instance.new("BillboardGui")
+        gui.Size, gui.StudsOffset = size, offset
+        gui.AlwaysOnTop, gui.MaxDistance = true, math.huge
+        gui.Adornee = adornee
+        gui.Parent = folder
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.Font, lbl.TextSize = font, textSize
+        lbl.TextColor3 = color
+        lbl.TextStrokeTransparency = 0.3
+        lbl.Parent = gui
+        return gui, lbl
+    end
+
+    local function pColor(plr)
+        if plr.Team then return plr.TeamColor.Color end
+        return Color3.fromHSV((plr.UserId % 360) / 360, 0.8, 1)
+    end
+
+    local function buildPlayer(plr)
+        kill(pObjs, plr)
+        if not ESP.Player or plr == LP then return end
+        local head = plr.Character and plr.Character:FindFirstChild("Head")
+        if not head then return end
+        local gui, lbl = makeLabel(pFolder, head, UDim2.fromOffset(150, 34), Vector3.new(0, 2.5, 0),
+            pColor(plr), Enum.Font.GothamBold, 12)
+        pObjs[plr] = { gui = gui, lbl = lbl, head = head }
+    end
+
+    local function trackPlayer(plr)
+        if plr == LP then return end
+        conns[#conns + 1] = plr.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if ESP.Player then buildPlayer(plr) end
+        end)
+    end
+    for _, p in ipairs(Players:GetPlayers()) do trackPlayer(p) end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(trackPlayer)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p) kill(pObjs, p) end)
+
+    local function findIsland(def)
+        local wo = workspace:FindFirstChild("_WorldOrigin")
+        local roots = { workspace:FindFirstChild("Map"), wo and wo:FindFirstChild("Locations"), workspace }
+        for _, root in ipairs(roots) do
+            if root then
+                for _, n in ipairs(def.names) do
+                    local f = root:FindFirstChild(n)
+                    if f then return f end
+                end
+            end
+        end
+    end
+
+    local function buildIsland(def, obj)
+        kill(iObjs, def)
+        if not ESP.Island then return end
+        local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+        if not part then return end
+        local gui, lbl = makeLabel(iFolder, part, UDim2.fromOffset(200, 38), Vector3.new(0, 40, 0),
+            def.color, Enum.Font.GothamBlack, 15)
+        iObjs[def] = { gui = gui, lbl = lbl, part = part, obj = obj }
+    end
+
+    task.spawn(function()
+        local n = 0
+        while alive do
+            task.wait(0.5)
+
+            -- Self-heal: pastikan OFF = bersih total
+            if not ESP.Player and (next(pObjs) or #pFolder:GetChildren() > 0) then clearPlayers() end
+            if not ESP.Island and (next(iObjs) or #iFolder:GetChildren() > 0) then clearIslands() end
+
+            if ESP.Player or ESP.Island then
+                n += 1
+                local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local myPos = root and root.Position
+
+                if ESP.Player then
+                    for plr, o in pairs(pObjs) do
+                        local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+                        if not o.head.Parent or not hum then
+                            kill(pObjs, plr)
+                        else
+                            o.gui.Enabled = hum.Health > 0
+                            o.lbl.TextColor3 = pColor(plr)
+                            if myPos then
+                                o.lbl.Text = string.format("%s\n[%dm]", plr.DisplayName,
+                                    (o.head.Position - myPos).Magnitude)
+                            end
+                        end
+                    end
+                    if n % 6 == 0 then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p ~= LP and not pObjs[p] and p.Character then buildPlayer(p) end
+                        end
+                    end
+                end
+
+                if ESP.Island then
+                    if n % 6 == 0 then
+                        for _, def in ipairs(ISLANDS) do
+                            local cur, obj = iObjs[def], findIsland(def)
+                            if obj and (not cur or cur.obj ~= obj or not cur.obj.Parent) then
+                                buildIsland(def, obj)
+                            elseif not obj and cur then
+                                kill(iObjs, def)
+                            end
+                        end
+                    end
+                    for def, o in pairs(iObjs) do
+                        if o.part and o.part.Parent then
+                            if myPos then
+                                o.lbl.Text = string.format("%s\n[%dm]", def.label,
+                                    (o.part.Position - myPos).Magnitude)
+                            end
+                        else
+                            kill(iObjs, def)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    ---------------------------------------------------------------- UI
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "ESP_Panel"
+    sg.ResetOnSpawn = false
+    sg.Parent = parent
+
+    local C = {
+        bg = Color3.fromRGB(18, 18, 24), card = Color3.fromRGB(28, 28, 38),
+        off = Color3.fromRGB(60, 60, 75), on = Color3.fromRGB(99, 102, 241),
+        text = Color3.fromRGB(235, 235, 245), sub = Color3.fromRGB(140, 140, 160),
+    }
+    local themed = {}
+
+    local function key(c)
+        return string.format("%d,%d,%d", c.R * 255, c.G * 255, c.B * 255)
+    end
+
+    local function detectTheme()
+        local win = env.RJR_LeviathanWindow
+        local root = win and win.Root
+        if not (root and root.Parent and root:IsA("GuiObject")) then return nil end
+
+        local bg = root.BackgroundColor3
+        local accents, cards = {}, {}
+        local text
+        local i = 0
+        for _, d in ipairs(root:GetDescendants()) do
+            i += 1
+            if i > 600 then break end
+            if d:IsA("GuiObject") and d.BackgroundTransparency < 0.9 then
+                local c = d.BackgroundColor3
+                local _, s, v = c:ToHSV()
+                local bucket = (s > 0.35 and v > 0.4) and accents or cards
+                local k = key(c)
+                bucket[k] = bucket[k] or { c = c, n = 0 }
+                bucket[k].n += 1
+            end
+            if not text and d:IsA("TextLabel") and d.Text ~= "" then
+                local _, _, v = d.TextColor3:ToHSV()
+                if v > 0.7 then text = d.TextColor3 end
+            end
+        end
+
+        local function top(bucket, skip)
+            local best
+            for k, o in pairs(bucket) do
+                if k ~= skip and (not best or o.n > best.n) then best = o end
+            end
+            return best and best.c
+        end
+
+        return {
+            bg = bg,
+            accent = top(accents),
+            card = top(cards, key(bg)) or bg:Lerp(Color3.new(1, 1, 1), 0.06),
+            text = text,
+        }
+    end
+
+    local function applyTheme(t)
+        if t then
+            C.bg = t.bg or C.bg
+            C.card = t.card or C.card
+            C.on = t.accent or C.on
+            C.text = t.text or C.text
+            C.off = C.card:Lerp(Color3.new(1, 1, 1), 0.18)
+            C.sub = C.
