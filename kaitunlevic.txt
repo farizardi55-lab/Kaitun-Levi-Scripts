@@ -11175,90 +11175,222 @@ SendNotify(T("notify.title"), T("notify.ready"))
 end)()
 do
     local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
     local LP = Players.LocalPlayer
     local env = (getgenv and getgenv()) or _G
 
-    if env.RJR_ESP_Cleanup then pcall(env.RJR_ESP_Cleanup) end
-    if env.ESPPlayer == nil then env.ESPPlayer = true end -- ubah ke false untuk mematikan
+    if env.ESP and env.ESP.Destroy then pcall(env.ESP.Destroy) end
 
-    local objects, conns = {}, {}
+    local ESP = { Player = false, Island = false }
+    env.ESP = ESP
 
-    local function clear(plr)
-        local o = objects[plr]
-        if o then
-            for _, inst in pairs(o) do pcall(function() inst:Destroy() end) end
-            objects[plr] = nil
-        end
+    local ISLANDS = {
+        { label = "Mirage Island",      color = Color3.fromRGB(0, 220, 255),
+          names = { "MysticIsland", "Mirage Island", "MirageIsland" } },
+        { label = "Kitsune Island",     color = Color3.fromRGB(255, 140, 0),
+          names = { "KitsuneIsland", "Kitsune Island", "Kitsune Shrine" } },
+        { label = "Prehistoric Island", color = Color3.fromRGB(80, 255, 80),
+          names = { "PrehistoricIsland", "Prehistoric Island" } },
+    }
+
+    local conns, pObjs, iObjs = {}, {}, {}
+    local alive = true
+
+    local function kill(t, k)
+        local o = t[k]
+        if o then pcall(function() o.gui:Destroy() end) t[k] = nil end
     end
 
-    local function build(plr, char)
-        clear(plr)
-        local head = char:WaitForChild("Head", 10)
-        if not head then return end
-
-        local hl = Instance.new("Highlight")
-        hl.Name = "RJR_ESP_HL"
-        hl.FillColor = Color3.fromRGB(255, 60, 60)
-        hl.FillTransparency = 0.75
-        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.Adornee = char
-        hl.Parent = char
-
-        local bb = Instance.new("BillboardGui")
-        bb.Name = "RJR_ESP_BB"
-        bb.Size = UDim2.fromOffset(160, 36)
-        bb.StudsOffset = Vector3.new(0, 3, 0)
-        bb.AlwaysOnTop = true
-        bb.Adornee = head
-        bb.Parent = head
-
+    local function makeLabel(adornee, size, offset, color, font, textSize)
+        local gui = Instance.new("BillboardGui")
+        gui.Size = size
+        gui.StudsOffset = offset
+        gui.AlwaysOnTop = true
+        gui.MaxDistance = math.huge
+        gui.Adornee = adornee
+        gui.Parent = adornee
         local lbl = Instance.new("TextLabel")
         lbl.BackgroundTransparency = 1
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 13
-        lbl.TextColor3 = Color3.new(1, 1, 1)
+        lbl.Font = font
+        lbl.TextSize = textSize
+        lbl.TextColor3 = color
         lbl.TextStrokeTransparency = 0.3
-        lbl.Parent = bb
-
-        objects[plr] = { hl = hl, bb = bb, lbl = lbl }
+        lbl.Parent = gui
+        return gui, lbl
     end
 
-    local function track(plr)
+    ------------------------------------------------ PLAYER
+    local function pColor(plr)
+        if plr.Team then return plr.TeamColor.Color end
+        return Color3.fromHSV((plr.UserId % 360) / 360, 0.8, 1)
+    end
+
+    local function buildPlayer(plr)
+        kill(pObjs, plr)
+        if not ESP.Player or plr == LP then return end
+        local char = plr.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+        local gui, lbl = makeLabel(head, UDim2.fromOffset(150, 34), Vector3.new(0, 2.5, 0),
+            pColor(plr), Enum.Font.GothamBold, 12)
+        pObjs[plr] = { gui = gui, lbl = lbl, head = head }
+    end
+
+    local function trackPlayer(plr)
         if plr == LP then return end
-        conns[#conns + 1] = plr.CharacterAdded:Connect(function(c) build(plr, c) end)
-        if plr.Character then task.spawn(build, plr, plr.Character) end
+        conns[#conns + 1] = plr.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            buildPlayer(plr)
+        end)
     end
 
-    for _, p in ipairs(Players:GetPlayers()) do track(p) end
-    conns[#conns + 1] = Players.PlayerAdded:Connect(track)
-    conns[#conns + 1] = Players.PlayerRemoving:Connect(clear)
+    for _, p in ipairs(Players:GetPlayers()) do trackPlayer(p) end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(trackPlayer)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p) kill(pObjs, p) end)
 
-    local acc = 0
-    conns[#conns + 1] = RunService.Heartbeat:Connect(function(dt)
-        acc += dt
-        if acc < 0.2 then return end
-        acc = 0
-        local myChar = LP.Character
-        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-        for plr, o in pairs(objects) do
-            local char = plr.Character
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local on = env.ESPPlayer and root ~= nil and hum ~= nil and hum.Health > 0
-            if o.hl then o.hl.Enabled = on end
-            if o.bb then o.bb.Enabled = on end
-            if on and myRoot then
-                local d = math.floor((root.Position - myRoot.Position).Magnitude)
-                o.lbl.Text = string.format("%s\n[%dm] HP %d", plr.DisplayName, d, math.floor(hum.Health))
+    ------------------------------------------------ ISLAND
+    local function findIsland(def)
+        local wo = workspace:FindFirstChild("_WorldOrigin")
+        local roots = { workspace:FindFirstChild("Map"), wo and wo:FindFirstChild("Locations"), workspace }
+        for _, root in ipairs(roots) do
+            if root then
+                for _, n in ipairs(def.names) do
+                    local f = root:FindFirstChild(n)
+                    if f then return f end
+                end
+            end
+        end
+    end
+
+    local function buildIsland(def, obj)
+        kill(iObjs, def)
+        local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+        if not part then return end
+        local gui, lbl = makeLabel(part, UDim2.fromOffset(200, 38), Vector3.new(0, 40, 0),
+            def.color, Enum.Font.GothamBlack, 15)
+        iObjs[def] = { gui = gui, lbl = lbl, part = part, obj = obj }
+    end
+
+    ------------------------------------------------ SETTER
+    function ESP.SetPlayer(on)
+        ESP.Player = on and true or false
+        if ESP.Player then
+            for _, p in ipairs(Players:GetPlayers()) do buildPlayer(p) end
+        else
+            for p in pairs(pObjs) do kill(pObjs, p) end
+        end
+        if ESP.Refresh then ESP.Refresh() end
+    end
+
+    function ESP.SetIsland(on)
+        ESP.Island = on and true or false
+        if not ESP.Island then
+            for d in pairs(iObjs) do kill(iObjs, d) end
+        end
+        if ESP.Refresh then ESP.Refresh() end
+    end
+
+    ------------------------------------------------ LOOP (satu thread, hemat)
+    task.spawn(function()
+        local tick = 0
+        while alive do
+            task.wait(0.5)
+            if not (ESP.Player or ESP.Island) then
+                task.wait(1) -- idle total saat semua off
+            else
+                tick += 1
+                local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local myPos = myRoot and myRoot.Position
+
+                if ESP.Player then
+                    for plr, o in pairs(pObjs) do
+                        local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+                        if not o.head.Parent or not hum then
+                            kill(pObjs, plr)
+                        else
+                            o.gui.Enabled = hum.Health > 0
+                            o.lbl.TextColor3 = pColor(plr)
+                            if myPos then
+                                o.lbl.Text = string.format("%s\n[%dm]", plr.DisplayName,
+                                    (o.head.Position - myPos).Magnitude)
+                            end
+                        end
+                    end
+                    -- player yang belum punya label (respawn/baru)
+                    if tick % 6 == 0 then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p ~= LP and not pObjs[p] and p.Character then buildPlayer(p) end
+                        end
+                    end
+                end
+
+                if ESP.Island then
+                    if tick % 6 == 0 then -- scan pulau tiap 3 detik
+                        for _, def in ipairs(ISLANDS) do
+                            local cur = iObjs[def]
+                            local obj = findIsland(def)
+                            if obj and (not cur or cur.obj ~= obj or not cur.obj.Parent) then
+                                buildIsland(def, obj)
+                            elseif not obj and cur then
+                                kill(iObjs, def)
+                            end
+                        end
+                    end
+                    for def, o in pairs(iObjs) do
+                        if o.part and o.part.Parent then
+                            if myPos then
+                                o.lbl.Text = string.format("%s\n[%dm]", def.label,
+                                    (o.part.Position - myPos).Magnitude)
+                            end
+                        else
+                            kill(iObjs, def)
+                        end
+                    end
+                end
             end
         end
     end)
 
-    env.RJR_ESP_Cleanup = function()
+    ------------------------------------------------ TOMBOL TOGGLE (kecil)
+    local ok, parent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
+    if not ok or not parent then parent = LP:WaitForChild("PlayerGui") end
+
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "RJR_ESP_UI"
+    sg.ResetOnSpawn = false
+    sg.Parent = parent
+
+    local function btn(text, y)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(110, 28)
+        b.Position = UDim2.new(0, 8, 0.5, y)
+        b.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 12
+        b.Text = text
+        b.Parent = sg
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        return b
+    end
+
+    local bP, bI = btn("", 0), btn("", 34)
+    function ESP.Refresh()
+        bP.Text = "Player: " .. (ESP.Player and "ON" or "OFF")
+        bI.Text = "Pulau: " .. (ESP.Island and "ON" or "OFF")
+        bP.BackgroundColor3 = ESP.Player and Color3.fromRGB(30, 120, 60) or Color3.fromRGB(35, 35, 40)
+        bI.BackgroundColor3 = ESP.Island and Color3.fromRGB(30, 120, 60) or Color3.fromRGB(35, 35, 40)
+    end
+    bP.MouseButton1Click:Connect(function() ESP.SetPlayer(not ESP.Player) end)
+    bI.MouseButton1Click:Connect(function() ESP.SetIsland(not ESP.Island) end)
+    ESP.Refresh()
+
+    function ESP.Destroy()
+        alive = false
         for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-        for p in pairs(objects) do clear(p) end
+        for p in pairs(pObjs) do kill(pObjs, p) end
+        for d in pairs(iObjs) do kill(iObjs, d) end
+        pcall(function() sg:Destroy() end)
+        env.ESP = nil
     end
 end
