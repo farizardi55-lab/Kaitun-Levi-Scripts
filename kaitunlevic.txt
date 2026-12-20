@@ -11173,13 +11173,15 @@ end)
 
 SendNotify(T("notify.title"), T("notify.ready"))
 end)()
+-- ESP Panel (Player + Island) | Lightweight | Draggable | Auto-Theme
 do
     local Players = game:GetService("Players")
+    local TweenService = game:GetService("TweenService")
+    local UIS = game:GetService("UserInputService")
     local LP = Players.LocalPlayer
     local env = (getgenv and getgenv()) or _G
 
     if env.ESP and env.ESP.Destroy then pcall(env.ESP.Destroy) end
-
     local ESP = { Player = false, Island = false }
     env.ESP = ESP
 
@@ -11192,9 +11194,9 @@ do
           names = { "PrehistoricIsland", "Prehistoric Island" } },
     }
 
-    local conns, pObjs, iObjs = {}, {}, {}
-    local alive = true
+    local conns, pObjs, iObjs, alive = {}, {}, {}, true
 
+    ---------------------------------------------------------------- ESP CORE
     local function kill(t, k)
         local o = t[k]
         if o then pcall(function() o.gui:Destroy() end) t[k] = nil end
@@ -11202,24 +11204,19 @@ do
 
     local function makeLabel(adornee, size, offset, color, font, textSize)
         local gui = Instance.new("BillboardGui")
-        gui.Size = size
-        gui.StudsOffset = offset
-        gui.AlwaysOnTop = true
-        gui.MaxDistance = math.huge
-        gui.Adornee = adornee
-        gui.Parent = adornee
+        gui.Size, gui.StudsOffset = size, offset
+        gui.AlwaysOnTop, gui.MaxDistance = true, math.huge
+        gui.Adornee, gui.Parent = adornee, adornee
         local lbl = Instance.new("TextLabel")
         lbl.BackgroundTransparency = 1
         lbl.Size = UDim2.fromScale(1, 1)
-        lbl.Font = font
-        lbl.TextSize = textSize
+        lbl.Font, lbl.TextSize = font, textSize
         lbl.TextColor3 = color
         lbl.TextStrokeTransparency = 0.3
         lbl.Parent = gui
         return gui, lbl
     end
 
-    ------------------------------------------------ PLAYER
     local function pColor(plr)
         if plr.Team then return plr.TeamColor.Color end
         return Color3.fromHSV((plr.UserId % 360) / 360, 0.8, 1)
@@ -11228,8 +11225,7 @@ do
     local function buildPlayer(plr)
         kill(pObjs, plr)
         if not ESP.Player or plr == LP then return end
-        local char = plr.Character
-        local head = char and char:FindFirstChild("Head")
+        local head = plr.Character and plr.Character:FindFirstChild("Head")
         if not head then return end
         local gui, lbl = makeLabel(head, UDim2.fromOffset(150, 34), Vector3.new(0, 2.5, 0),
             pColor(plr), Enum.Font.GothamBold, 12)
@@ -11243,12 +11239,10 @@ do
             buildPlayer(plr)
         end)
     end
-
     for _, p in ipairs(Players:GetPlayers()) do trackPlayer(p) end
     conns[#conns + 1] = Players.PlayerAdded:Connect(trackPlayer)
     conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p) kill(pObjs, p) end)
 
-    ------------------------------------------------ ISLAND
     local function findIsland(def)
         local wo = workspace:FindFirstChild("_WorldOrigin")
         local roots = { workspace:FindFirstChild("Map"), wo and wo:FindFirstChild("Locations"), workspace }
@@ -11271,36 +11265,16 @@ do
         iObjs[def] = { gui = gui, lbl = lbl, part = part, obj = obj }
     end
 
-    ------------------------------------------------ SETTER
-    function ESP.SetPlayer(on)
-        ESP.Player = on and true or false
-        if ESP.Player then
-            for _, p in ipairs(Players:GetPlayers()) do buildPlayer(p) end
-        else
-            for p in pairs(pObjs) do kill(pObjs, p) end
-        end
-        if ESP.Refresh then ESP.Refresh() end
-    end
-
-    function ESP.SetIsland(on)
-        ESP.Island = on and true or false
-        if not ESP.Island then
-            for d in pairs(iObjs) do kill(iObjs, d) end
-        end
-        if ESP.Refresh then ESP.Refresh() end
-    end
-
-    ------------------------------------------------ LOOP (satu thread, hemat)
     task.spawn(function()
-        local tick = 0
+        local n = 0
         while alive do
             task.wait(0.5)
             if not (ESP.Player or ESP.Island) then
-                task.wait(1) -- idle total saat semua off
+                task.wait(1)
             else
-                tick += 1
-                local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-                local myPos = myRoot and myRoot.Position
+                n += 1
+                local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local myPos = root and root.Position
 
                 if ESP.Player then
                     for plr, o in pairs(pObjs) do
@@ -11316,8 +11290,7 @@ do
                             end
                         end
                     end
-                    -- player yang belum punya label (respawn/baru)
-                    if tick % 6 == 0 then
+                    if n % 6 == 0 then
                         for _, p in ipairs(Players:GetPlayers()) do
                             if p ~= LP and not pObjs[p] and p.Character then buildPlayer(p) end
                         end
@@ -11325,10 +11298,9 @@ do
                 end
 
                 if ESP.Island then
-                    if tick % 6 == 0 then -- scan pulau tiap 3 detik
+                    if n % 6 == 0 then
                         for _, def in ipairs(ISLANDS) do
-                            local cur = iObjs[def]
-                            local obj = findIsland(def)
+                            local cur, obj = iObjs[def], findIsland(def)
                             if obj and (not cur or cur.obj ~= obj or not cur.obj.Parent) then
                                 buildIsland(def, obj)
                             elseif not obj and cur then
@@ -11351,39 +11323,236 @@ do
         end
     end)
 
-    ------------------------------------------------ TOMBOL TOGGLE (kecil)
-    local ok, parent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
-    if not ok or not parent then parent = LP:WaitForChild("PlayerGui") end
+    ---------------------------------------------------------------- UI
+    local okP, parent = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
+    if not okP or not parent then parent = LP:WaitForChild("PlayerGui") end
 
     local sg = Instance.new("ScreenGui")
-    sg.Name = "RJR_ESP_UI"
+    sg.Name = "ESP_Panel"
     sg.ResetOnSpawn = false
     sg.Parent = parent
 
-    local function btn(text, y)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(110, 28)
-        b.Position = UDim2.new(0, 8, 0.5, y)
-        b.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-        b.TextColor3 = Color3.new(1, 1, 1)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 12
-        b.Text = text
-        b.Parent = sg
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        return b
+    local C = {
+        bg = Color3.fromRGB(18, 18, 24), card = Color3.fromRGB(28, 28, 38),
+        off = Color3.fromRGB(60, 60, 75), on = Color3.fromRGB(99, 102, 241),
+        text = Color3.fromRGB(235, 235, 245), sub = Color3.fromRGB(140, 140, 160),
+    }
+    local themed = {}
+
+    local function key(c)
+        return string.format("%d,%d,%d", c.R * 255, c.G * 255, c.B * 255)
     end
 
-    local bP, bI = btn("", 0), btn("", 34)
-    function ESP.Refresh()
-        bP.Text = "Player: " .. (ESP.Player and "ON" or "OFF")
-        bI.Text = "Pulau: " .. (ESP.Island and "ON" or "OFF")
-        bP.BackgroundColor3 = ESP.Player and Color3.fromRGB(30, 120, 60) or Color3.fromRGB(35, 35, 40)
-        bI.BackgroundColor3 = ESP.Island and Color3.fromRGB(30, 120, 60) or Color3.fromRGB(35, 35, 40)
+    local function detectTheme()
+        local win = env.RJR_LeviathanWindow
+        local root = win and win.Root
+        if not (root and root.Parent and root:IsA("GuiObject")) then return nil end
+
+        local bg = root.BackgroundColor3
+        local accents, cards = {}, {}
+        local text
+        local i = 0
+        for _, d in ipairs(root:GetDescendants()) do
+            i += 1
+            if i > 600 then break end
+            if d:IsA("GuiObject") and d.BackgroundTransparency < 0.9 then
+                local c = d.BackgroundColor3
+                local _, s, v = c:ToHSV()
+                local bucket = (s > 0.35 and v > 0.4) and accents or cards
+                local k = key(c)
+                bucket[k] = bucket[k] or { c = c, n = 0 }
+                bucket[k].n += 1
+            end
+            if not text and d:IsA("TextLabel") and d.Text ~= "" then
+                local _, _, v = d.TextColor3:ToHSV()
+                if v > 0.7 then text = d.TextColor3 end
+            end
+        end
+
+        local function top(bucket, skip)
+            local best
+            for k, o in pairs(bucket) do
+                if k ~= skip and (not best or o.n > best.n) then best = o end
+            end
+            return best and best.c
+        end
+
+        return {
+            bg = bg,
+            accent = top(accents),
+            card = top(cards, key(bg)) or bg:Lerp(Color3.new(1, 1, 1), 0.06),
+            text = text,
+        }
     end
-    bP.MouseButton1Click:Connect(function() ESP.SetPlayer(not ESP.Player) end)
-    bI.MouseButton1Click:Connect(function() ESP.SetIsland(not ESP.Island) end)
-    ESP.Refresh()
+
+    local function applyTheme(t)
+        if t then
+            C.bg = t.bg or C.bg
+            C.card = t.card or C.card
+            C.on = t.accent or C.on
+            C.text = t.text or C.text
+            C.off = C.card:Lerp(Color3.new(1, 1, 1), 0.18)
+            C.sub = C.text:Lerp(C.bg, 0.5)
+        end
+        for _, f in ipairs(themed) do pcall(f) end
+    end
+
+    local panel = Instance.new("Frame")
+    panel.Size = UDim2.fromOffset(190, 128)
+    panel.Position = UDim2.new(0, 12, 0.4, 0)
+    panel.BorderSizePixel = 0
+    panel.ClipsDescendants = true
+    panel.Parent = sg
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+    local stroke = Instance.new("UIStroke", panel)
+    stroke.Thickness, stroke.Transparency = 1, 0.5
+    themed[#themed + 1] = function()
+        panel.BackgroundColor3 = C.bg
+        stroke.Color = C.on
+    end
+
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 34)
+    header.BackgroundTransparency = 1
+    header.Parent = panel
+
+    local title = Instance.new("TextLabel")
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(14, 0)
+    title.Size = UDim2.new(1, -50, 1, 0)
+    title.Font, title.TextSize = Enum.Font.GothamBold, 14
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "ESP"
+    title.Parent = header
+    themed[#themed + 1] = function() title.TextColor3 = C.text end
+
+    local mini = Instance.new("TextButton")
+    mini.BackgroundTransparency = 1
+    mini.Size = UDim2.fromOffset(34, 34)
+    mini.Position = UDim2.new(1, -34, 0, 0)
+    mini.Font, mini.TextSize = Enum.Font.GothamBold, 18
+    mini.Text = "–"
+    mini.Parent = header
+    themed[#themed + 1] = function() mini.TextColor3 = C.sub end
+
+    local setters = {}
+    local function row(text, y, onChange)
+        local f = Instance.new("Frame")
+        f.Size = UDim2.new(1, -20, 0, 36)
+        f.Position = UDim2.fromOffset(10, y)
+        f.BorderSizePixel = 0
+        f.Parent = panel
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+
+        local l = Instance.new("TextLabel")
+        l.BackgroundTransparency = 1
+        l.Position = UDim2.fromOffset(12, 0)
+        l.Size = UDim2.new(1, -70, 1, 0)
+        l.Font, l.TextSize = Enum.Font.GothamMedium, 13
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Text = text
+        l.Parent = f
+
+        local track = Instance.new("TextButton")
+        track.AutoButtonColor = false
+        track.Text = ""
+        track.Size = UDim2.fromOffset(40, 20)
+        track.Position = UDim2.new(1, -50, 0.5, -10)
+        track.Parent = f
+        Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+        local knob = Instance.new("Frame")
+        knob.Size = UDim2.fromOffset(16, 16)
+        knob.Position = UDim2.fromOffset(2, 2)
+        knob.BackgroundColor3 = Color3.new(1, 1, 1)
+        knob.Parent = track
+        Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+        local state = false
+        themed[#themed + 1] = function()
+            f.BackgroundColor3 = C.card
+            l.TextColor3 = C.text
+            track.BackgroundColor3 = state and C.on or C.off
+        end
+
+        local function set(v, silent)
+            state = v and true or false
+            local info = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            TweenService:Create(track, info, { BackgroundColor3 = state and C.on or C.off }):Play()
+            TweenService:Create(knob, info, {
+                Position = state and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) }):Play()
+            if not silent then onChange(state) end
+        end
+        track.MouseButton1Click:Connect(function() set(not state) end)
+        return set
+    end
+
+    function ESP.SetPlayer(on)
+        ESP.Player = on and true or false
+        if ESP.Player then
+            for _, p in ipairs(Players:GetPlayers()) do buildPlayer(p) end
+        else
+            for p in pairs(pObjs) do kill(pObjs, p) end
+        end
+        if setters.player then setters.player(ESP.Player, true) end
+    end
+
+    function ESP.SetIsland(on)
+        ESP.Island = on and true or false
+        if not ESP.Island then
+            for d in pairs(iObjs) do kill(iObjs, d) end
+        end
+        if setters.island then setters.island(ESP.Island, true) end
+    end
+
+    setters.player = row("Player ESP", 40, function(v) ESP.SetPlayer(v) end)
+    setters.island = row("Island ESP", 82, function(v) ESP.SetIsland(v) end)
+
+    -- Minimize
+    local collapsed = false
+    mini.MouseButton1Click:Connect(function()
+        collapsed = not collapsed
+        mini.Text = collapsed and "+" or "–"
+        TweenService:Create(panel, TweenInfo.new(0.2, Enum.EasingStyle.Quad),
+            { Size = collapsed and UDim2.fromOffset(190, 34) or UDim2.fromOffset(190, 128) }):Play()
+    end)
+
+    -- Drag (mouse + touch)
+    local dragging, dragStart, startPos
+    header.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1
+            or i.UserInputType == Enum.UserInputType.Touch then
+            dragging, dragStart, startPos = true, i.Position, panel.Position
+            i.Changed:Connect(function()
+                if i.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    conns[#conns + 1] = UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
+            or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - dragStart
+            panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+
+    -- Tema: manual (getgenv().ESP_Theme) > auto-detect > default
+    local function refreshTheme()
+        local manual = env.ESP_Theme
+        if type(manual) == "table" then
+            applyTheme({ bg = manual.bg, card = manual.card, accent = manual.accent, text = manual.text })
+        else
+            applyTheme(detectTheme())
+        end
+    end
+    refreshTheme()
+    task.spawn(function()
+        while alive do
+            task.wait(3)
+            refreshTheme()
+        end
+    end)
 
     function ESP.Destroy()
         alive = false
@@ -11393,4 +11562,32 @@ do
         pcall(function() sg:Destroy() end)
         env.ESP = nil
     end
-end
+end ESP Panel (Player + Island) | Lightweight | Draggable | Auto-Theme
+do
+    local Players = game:GetService("Players")
+    local TweenService = game:GetService("TweenService")
+    local UIS = game:GetService("UserInputService")
+    local LP = Players.LocalPlayer
+    local env = (getgenv and getgenv()) or _G
+
+    if env.ESP and env.ESP.Destroy then pcall(env.ESP.Destroy) end
+    local ESP = { Player = false, Island = false }
+    env.ESP = ESP
+
+    local ISLANDS = {
+                            kill(pObjs, plr)
+                        else
+                            o.gui.Enabled = hum.Health > 0
+                            o.lbl.TextColor3 = pColor(plr)
+                            if myPos then
+                                o.lbl.Text = string.format("%s\n[%dm]", plr.DisplayName,
+                                    (o.head.Position - myPos).Magnitude)
+                            end
+                        end
+                    end
+                    if n % 6 == 0 then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p ~= LP and not pObjs[p] and p.Character then buildPlayer(p) end
+                        end
+                    end
+                end
